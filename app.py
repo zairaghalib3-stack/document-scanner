@@ -10,12 +10,22 @@ st.set_page_config(
     layout="wide"
 )
 from auth import require_login, logout_button
+
 require_login()
 logout_button()
 
-from auth import require_login, logout_button
-require_login()
-logout_button()
+from storage import save_scan, my_documents_page
+
+page = st.sidebar.radio("📂 Menu", ["Scanner", "My Documents"])
+if page == "My Documents":
+    my_documents_page()
+    st.stop()
+
+mode = st.sidebar.radio(
+    "🎨 Scan mode",
+    ["Original", "Grayscale", "Black & White", "Magic Color"],
+    index=2,
+)
 
 st.title("📄 Digital Image Processing - Document Scanner")
 
@@ -48,7 +58,6 @@ def order_points(pts):
 # ---------------- DOCUMENT PROCESSING ----------------
 
 def process_document(img):
-
     if img is None or img.size == 0:
         return None
 
@@ -118,9 +127,9 @@ def process_document(img):
         )
 
         if (
-            len(approx) == 4
-            and cv2.contourArea(approx) >
-            0.10 * new_width * new_height
+                len(approx) == 4
+                and cv2.contourArea(approx) >
+                0.10 * new_width * new_height
         ):
             doc = approx
             break
@@ -196,6 +205,82 @@ def process_document(img):
     return gray, edges, outline, warp, scan
 
 
+def apply_mode(warp, mode):
+    if mode == "Original":
+        return warp
+    gray = cv2.cvtColor(warp, cv2.COLOR_BGR2GRAY)
+    if mode == "Grayscale":
+        return gray
+    if mode == "Black & White":
+        gray = cv2.medianBlur(gray, 3)
+        return cv2.adaptiveThreshold(
+            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 15
+        )
+    # Magic Color
+    lab = cv2.cvtColor(warp, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+    l = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(l)
+    return cv2.cvtColor(cv2.merge((l, a, b)), cv2.COLOR_LAB2BGR)
+
+
+def render_result(file, img, results, mode):
+    gray, edges, outline, warp, _ = results
+    scan = apply_mode(warp, mode)
+
+    tab_final, tab_compare, tab_steps = st.tabs(
+        ["✅ Final scan", "🔍 Before / After", "🛠️ Processing steps"]
+    )
+
+    with tab_final:
+        show(scan, f"Final scan ({mode})")
+        name = st.text_input(
+            "Document ka naam",
+            value=file.name.rsplit(".", 1)[0],
+            key=f"name_{file.name}",
+        )
+        ok, buf = cv2.imencode(".png", scan)
+        c1, c2 = st.columns(2)
+        with c1:
+            if ok:
+                st.download_button(
+                    "⬇️ Download PNG", buf.tobytes(),
+                    file_name=f"{name}.png", mime="image/png",
+                    key=f"dl_{file.name}",
+                )
+        with c2:
+            if st.button("💾 Save scan", key=f"save_{file.name}", type="primary"):
+                with st.spinner("Save ho raha hai..."):
+                    try:
+                        save_scan(name, mode, img, scan)
+                        st.toast("Scan save ho gaya! ✅")
+                    except Exception as e:
+                        st.error(f"Save nahi hua: {e}")
+
+    with tab_compare:
+        c1, c2 = st.columns(2)
+        with c1:
+            show(img, "Before")
+        with c2:
+            show(scan, "After")
+
+    with tab_steps:
+        steps = [
+            (gray, "1. Grayscale"), (edges, "2. Edge Detection"),
+            (outline, "3. Contour"), (warp, "4. Perspective"), (scan, "5. Final"),
+        ]
+        for col, (im, cap) in zip(st.columns(5), steps):
+            with col:
+                show(im, cap)
+
+
+def show(im, caption=""):
+    if im.ndim == 3:
+        st.image(im, channels="BGR", caption=caption, use_container_width=True)
+    else:
+        st.image(im, caption=caption, use_container_width=True)
+
+
+
 # ---------------- IMAGE UPLOAD ----------------
 
 uploaded_files = st.file_uploader(
@@ -212,119 +297,42 @@ if uploaded_files:
     for file in uploaded_files:
 
         st.divider()
-
         st.subheader(f"📄 Result: {file.name}")
 
         try:
-
             file_bytes = np.asarray(
-                bytearray(file.read()),
+                bytearray(file.getvalue()),
                 dtype=np.uint8
             )
 
-            img = cv2.imdecode(
-                file_bytes,
-                cv2.IMREAD_COLOR
-            )
+            img = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
 
             if img is None:
-                st.error(
-                    f"Cannot read image: {file.name}"
-                )
+                st.error(f"Cannot read image: {file.name}")
                 continue
 
             results = process_document(img)
 
             if results is None:
-
                 st.error(
                     "Document ke 4 corners detect nahi hue. "
                     "Clear image aur proper background try karein."
                 )
-
                 st.image(
                     img,
                     channels="BGR",
                     caption="Original Image",
                     width=400
                 )
-
                 continue
 
-            gray, edges, outline, warp, scan = results
-
-            # Display five processing steps
-            col1, col2, col3, col4, col5 = st.columns(5)
-
-            with col1:
-                st.image(
-                    gray,
-                    caption="1. Grayscale",
-                    use_container_width=True
-                )
-
-            with col2:
-                st.image(
-                    edges,
-                    caption="2. Edge Detection",
-                    use_container_width=True
-                )
-
-            with col3:
-                st.image(
-                    outline,
-                    channels="BGR",
-                    caption="3. Contour Detection",
-                    use_container_width=True
-                )
-
-            with col4:
-                st.image(
-                    warp,
-                    channels="BGR",
-                    caption="4. Perspective Transform",
-                    use_container_width=True
-                )
-
-            with col5:
-                st.image(
-                    scan,
-                    caption="5. Final B&W Scan",
-                    use_container_width=True
-                )
-
-            # Download scanned document
-            success, buffer = cv2.imencode(
-                ".jpg",
-                scan
-            )
-
-            if success:
-
-                st.download_button(
-                    label="⬇️ Download Scanned Document",
-                    data=buffer.tobytes(),
-                    file_name=f"scanned_{file.name.rsplit('.', 1)[0]}.jpg",
-                    mime="image/jpeg",
-                    key=f"download_{file.name}"
-                )
-
-                st.success(
-                    "Document successfully processed!"
-                )
+            render_result(file, img, results, mode)
 
         except Exception as e:
-
-            st.error(
-                f"Error processing {file.name}: {str(e)}"
-            )
-
+            st.error(f"Error processing {file.name}: {str(e)}")
 
 else:
-
-    st.info(
-        "Please upload one or more document images to start scanning."
-    )
+    st.info("Please upload one or more document images to start scanning.")
 
 
 # ---------------- FOOTER ----------------
@@ -333,5 +341,5 @@ st.divider()
 
 st.caption(
     "Digital Image Processing Project | "
-    "Developed using Python, OpenCV, NumPy and Streamlit"
+    "Developed by Zaira, Hira and Misbah"
 )

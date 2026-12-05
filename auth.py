@@ -51,7 +51,7 @@ def require_login():
 
 def logout_button():
     st.sidebar.caption(f"👤 {st.session_state['user'].email}")
-    if st.sidebar.button("Logout"):
+    if st.sidebar.button("Logout",key="logout_btn"):
         get_client().auth.sign_out()
         st.session_state.clear()
         st.rerun()
