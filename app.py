@@ -283,12 +283,21 @@ def show(im, caption=""):
 
 # ---------------- IMAGE UPLOAD ----------------
 
-uploaded_files = st.file_uploader(
-    "📤 Upload Document Images",
-    type=["jpg", "jpeg", "png"],
-    accept_multiple_files=True
-)
+tab_upload, tab_camera = st.tabs(["📁 Upload images", "📷 Use camera"])
 
+with tab_upload:
+    uploaded = st.file_uploader(
+        "📤 Upload Document Images",
+        type=["jpg", "jpeg", "png"],
+        accept_multiple_files=True
+    )
+
+with tab_camera:
+    camera = st.camera_input("Document ki photo lein")
+
+uploaded_files = list(uploaded) if uploaded else []
+if camera:
+    uploaded_files.append(camera)
 
 # ---------------- DISPLAY RESULTS ----------------
 
